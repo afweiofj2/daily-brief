@@ -21,7 +21,10 @@ const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googl
 const CLAUDE_MODEL = 'claude-opus-5-5';
 const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.18.0/+esm';
 
-let cfg = Object.assign({cid:'', key:'', ai:'auto', ppUrl:'http://127.0.0.1:8080', ppKey:''}, store.get('cfg') || {});
+// Google OAuth client IDs are public identifiers, not secrets.
+const DEFAULT_CID = '297251830307-g1s7ubkns21h07fdv5ruqnrbid7rrfrb.apps.googleusercontent.com';
+let cfg = Object.assign({cid:DEFAULT_CID, key:'', ai:'auto', ppUrl:'http://127.0.0.1:8080', ppKey:''}, store.get('cfg') || {});
+if (!cfg.cid) cfg.cid = DEFAULT_CID;
 const S = {events:null, threads:null, brief:null, filter:'all', todos: store.get('todos') || [], drafts:{}, wx:null};
 let token = null, tokenClient = null;
 
