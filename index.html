@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daily brief</title>
+<meta name="description" content="Your Gmail, Google Calendar, weather and to-dos in one morning brief.">
+<meta name="theme-color" content="#e9eaec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141517" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brief">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <h1>Daily brief</h1><span class="date" id="date"></span><span class="sp"></span>
+  <button id="speak" hidden>Read aloud</button>
+  <button id="refresh" class="pri" hidden>Refresh</button>
+  <button id="settingsBtn" aria-label="Settings">Settings</button>
+</div></header>
+
+<div class="banner" id="signinBar" hidden><div class="wrap"><span id="signinMsg">Sign in to Google to load your inbox and calendar.</span><button id="signinBtn">Sign in with Google</button></div></div>
+
+<!-- first-run setup -->
+<div class="wrap" id="setup" hidden><div class="setup">
+  <h2>Connect your Google account</h2>
+  <p>This app reads your Gmail and Google Calendar straight from your phone. Nothing goes to any server except Google's (and Anthropic's, if you add a Claude key). To let it sign in, Google needs a free <b>OAuth client ID</b>. It takes about 10 minutes, once.</p>
+  <ol>
+    <li>Go to <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com</a> and create a project (any name, e.g. "Daily brief").</li>
+    <li>In <b>APIs &amp; Services → Library</b>, enable <b>Gmail API</b> and <b>Google Calendar API</b>.</li>
+    <li>In <b>Google Auth Platform</b> (or <b>OAuth consent screen</b>), choose <b>External</b>, fill in the app name and your email, and under <b>Audience → Test users</b> add your own Gmail address.</li>
+    <li>In <b>Data access</b> (scopes), add <code>gmail.readonly</code>, <code>gmail.compose</code> and <code>calendar.readonly</code>.</li>
+    <li>In <b>Clients</b> (or <b>Credentials</b>), create an <b>OAuth client ID</b> of type <b>Web application</b>. Under <b>Authorized JavaScript origins</b> add <code id="originCode"></code>.</li>
+    <li>Copy the client ID (it ends in <code>.apps.googleusercontent.com</code>) and paste it below.</li>
+  </ol>
+  <form id="setupForm">
+    <div class="field"><label for="cidIn">Google OAuth client ID</label><input id="cidIn" autocomplete="off" placeholder="1234-abc.apps.googleusercontent.com" required></div>
+    <div class="field"><label for="keyIn">Claude API key (optional)</label><input id="keyIn" type="password" autocomplete="off" placeholder="sk-ant-..."><small>For the AI summary and reply drafts. Get one at console.anthropic.com. It is saved only on this device and costs a few cents per brief. Leave blank for a simple summary, or pick PocketPal later in Settings.</small></div>
+    <button class="pri">Save and sign in</button>
+  </form>
+  <p class="muted">Google will warn that the app "hasn't been verified". That is normal for your own test app: tap <b>Continue</b>.</p>
+</div></div>
+
+<div id="app" hidden>
+<div class="wrap readout">
+  <p class="kicker" id="greet">Good day</p>
+  <h2 class="headline" id="headline">Gathering your inbox and calendar…</h2>
+  <p class="overview" id="overview"></p>
+  <div class="status" id="status"></div>
+  <div class="figs" id="figs"></div>
+  <div class="wx" id="wx">
+    <div class="wxIcon" id="wxIcon" aria-hidden="true"></div>
+    <div class="wxTop"><b id="wxTemp">—</b><span id="wxCond">Finding your location…</span></div>
+    <div class="wxMeta"><span id="wxHL"></span><span id="wxRain"></span></div>
+    <p class="wxTip" id="wxTip"></p>
+    <div class="wxPlace"><span id="wxWhere"></span><button id="wxLocate" type="button">Use my location</button><button id="wxChange" type="button">Change city</button>
+      <form id="cityForm" hidden><input id="city" placeholder="City, e.g. Melbourne" aria-label="City for weather"><button class="pri">Save</button></form></div>
+    <div class="src">Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div>
+  </div>
+</div>
+
+<div class="scaleBand"><div class="wrap">
+  <div class="allday" id="allday"></div>
+  <div class="scale" id="scale" aria-label="Today's schedule as a time scale"></div>
+  <div class="controls">
+    <button id="regen">Rewrite summary</button>
+    <a class="btn" href="https://calendar.google.com/calendar/r/day" target="_blank" rel="noopener">Open Calendar</a>
+    <a class="btn" href="https://mail.google.com/mail/#inbox" target="_blank" rel="noopener">Open Gmail</a>
+  </div>
+</div></div>
+
+<main class="wrap"><div class="grid">
+  <div class="col">
+    <section id="secPrio">
+      <h2>Top priorities</h2>
+      <div class="panel"><ol class="pri" id="prio"><li class="muted">Your priorities appear here.</li></ol>
+      <div class="acts"><button id="toTodo" disabled>Add these to my to-dos</button></div></div>
+    </section>
+    <section id="secMail">
+      <h2>Inbox, last 48 hours</h2>
+      <div class="chips" id="chips" role="group" aria-label="Filter email"></div>
+      <div class="panel"><ul class="mail" id="mail"><li class="muted">Loading email…</li></ul></div>
+    </section>
+  </div>
+  <div class="col">
+    <section id="secSched">
+      <h2>Schedule</h2>
+      <div class="panel">
+        <h3 style="margin-top:0">Today</h3><ul class="slist" id="today"></ul>
+        <h3>Tomorrow</h3><ul class="slist" id="tmrw"></ul>
+      </div>
+    </section>
+    <section id="secTodo">
+      <h2>To-dos</h2>
+      <div class="panel">
+        <ul class="todo" id="todos"></ul>
+        <form class="add" id="addForm"><input id="todoIn" placeholder="Add a task" aria-label="New task" autocomplete="off"><button class="pri">Add</button></form>
+        <p class="muted" id="todoNote"></p>
+      </div>
+    </section>
+  </div>
+</div></main>
+</div>
+
+<dialog id="settings">
+  <form id="settingsForm" method="dialog">
+    <h2>Settings</h2>
+    <p class="muted">Everything here is saved only on this device.</p>
+    <div class="field"><label for="sCid">Google OAuth client ID</label><input id="sCid" autocomplete="off"></div>
+    <div class="field"><label for="sKey">Claude API key (optional)</label><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-..."><small>Used for the AI summary and reply drafts, sent only to api.anthropic.com.</small></div>
+    <div class="field"><label for="sAi">AI summary</label>
+      <select id="sAi" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px">
+        <option value="auto">Automatic (Claude if a key is set, else simple)</option>
+        <option value="pp">PocketPal on this phone (local server, Android Chrome)</option>
+        <option value="ppcopy">PocketPal by copy and paste (any phone, iPhone too)</option>
+        <option value="claude">Claude (needs the key above)</option>
+        <option value="none">No AI, simple summary</option>
+      </select></div>
+    <div class="field"><label for="sPpUrl">PocketPal server address</label><input id="sPpUrl" autocomplete="off" placeholder="http://127.0.0.1:8080"><small>Shown in PocketPal's local API server screen. Turn on "Allow web apps" there, and turn off Auto Offload/Load.</small></div>
+    <div class="field"><label for="sPpKey">PocketPal API key (if you set one)</label><input id="sPpKey" type="password" autocomplete="off"></div>
+    <div class="row"><button class="pri" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button><button type="button" id="signOut">Sign out of Google</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
