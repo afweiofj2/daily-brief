@@ -33,9 +33,10 @@ $('originCode').textContent = location.origin;
 function status(t, warn){ $('status').innerHTML = warn ? `<b>${esc(t)}</b>` : esc(t); }
 
 /* ---------- AI provider ---------- */
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function aiMode(){
   if (cfg.ai !== 'auto') return cfg.ai;
-  return cfg.key ? 'claude' : 'none';
+  return cfg.key ? 'claude' : isIOS ? 'ppcopy' : 'none';
 }
 const AI_LABEL = {claude:'Claude', pp:'PocketPal', ppcopy:'PocketPal (copy and paste)', none:'simple summary'};
 
