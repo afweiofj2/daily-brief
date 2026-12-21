@@ -20,11 +20,24 @@ const today0 = () => { const d = now(); d.setHours(0,0,0,0); return d; };
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.readonly';
 const CLAUDE_MODEL = 'claude-opus-5-5';
 const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.18.0/+esm';
+const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
+const LOCAL_MODELS = {
+  xl:    {name: 'Qwen 3.5 4B',  size: 'about 3 GB',   f16: 'Qwen3.5-4B-q4f16_1-MLC',            f32: 'Qwen3.5-4B-q4f32_1-MLC'},
+  large: {name: 'Llama 3.2 3B', size: 'about 1.8 GB', f16: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', f32: 'Llama-3.2-3B-Instruct-q4f32_1-MLC'},
+  small: {name: 'Llama 3.2 1B', size: 'about 900 MB', f16: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', f32: 'Llama-3.2-1B-Instruct-q4f32_1-MLC'}};
+const SMALLER = {xl: 'large', large: 'small', small: null};
 
 // Google OAuth client IDs are public identifiers, not secrets.
 const DEFAULT_CID = '297251830307-g1s7ubkns21h07fdv5ruqnrbid7rrfrb.apps.googleusercontent.com';
-let cfg = Object.assign({cid:DEFAULT_CID, key:'', ai:'auto', ppUrl:'http://127.0.0.1:8080', ppKey:''}, store.get('cfg') || {});
+let cfg = Object.assign({cid:DEFAULT_CID, key:'', ai:'auto', llmSize:'xl', ppUrl:'http://127.0.0.1:8080', ppKey:''}, store.get('cfg') || {});
 if (!cfg.cid) cfg.cid = DEFAULT_CID;
+let llmNotice = '';
+{ const t = store.get('llmTrying');
+  if (t && Date.now() - t.at < 30 * 6e4 && SMALLER[t.size] && cfg.llmSize === t.size) {
+    cfg.llmSize = SMALLER[t.size]; store.set('cfg', cfg);
+    llmNotice = `The ${LOCAL_MODELS[t.size].name} model was too big for this phone's memory, so the app switched to ${LOCAL_MODELS[cfg.llmSize].name}.`;
+  }
+  store.del('llmTrying'); }
 const S = {events:null, threads:null, brief:null, filter:'all', todos: store.get('todos') || [], drafts:{}, wx:null};
 let token = null, tokenClient = null;
 
@@ -39,9 +52,56 @@ function status(t, warn){ $('status').innerHTML = warn ? `<b>${esc(t)}</b>` : es
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function aiMode(){
   if (cfg.ai !== 'auto') return cfg.ai;
-  return cfg.key ? 'claude' : isIOS ? 'ppcopy' : 'none';
+  if (cfg.key) return 'claude';
+  if ('gpu' in navigator) return 'local';
+  return isIOS ? 'ppcopy' : 'none';
 }
-const AI_LABEL = {claude:'Claude', pp:'PocketPal', ppcopy:'PocketPal (copy and paste)', none:'simple summary'};
+const AI_LABEL = {claude:'Claude', local:'On-device AI', pp:'PocketPal', ppcopy:'PocketPal (copy and paste)', none:'simple summary'};
+
+/* on-device AI (WebLLM, runs on the phone's GPU) */
+let llm = null, llmLoading = null, webllm = null, llmId = '';
+async function localModelId(){
+  const ad = await navigator.gpu?.requestAdapter?.().catch(() => null);
+  if (!ad) throw {message: "This browser can't run on-device AI (no WebGPU). It needs iOS 26 or later, or a recent Chrome."};
+  const m = LOCAL_MODELS[cfg.llmSize] || LOCAL_MODELS.large;
+  return ad.features.has('shader-f16') ? m.f16 : m.f32;
+}
+async function localCached(){
+  try { webllm = webllm || await import(WEBLLM_URL); return await webllm.hasModelInCache(await localModelId()); } catch { return false; }
+}
+function localProgress(t){ const el = $('localProg'); if (el) el.textContent = t; else status(t); }
+async function localEngine(){
+  if (llm) return llm;
+  if (!llmLoading) llmLoading = (async () => {
+    webllm = webllm || await import(WEBLLM_URL);
+    const id = await localModelId();
+    store.set('llmTrying', {size: cfg.llmSize, at: Date.now()});
+    const eng = await webllm.CreateMLCEngine(id, {initProgressCallback: r => {
+      const pct = Math.round((r.progress || 0) * 100);
+      localProgress(/fetch|download/i.test(r.text || '') ? `Downloading on-device AI… ${pct}%` : `Starting on-device AI… ${pct}%`);
+    }});
+    store.del('llmTrying'); llm = eng; llmId = id; return eng;
+  })().catch(e => { llmLoading = null; store.del('llmTrying'); throw {message: 'On-device AI could not start: ' + (e?.message || e)}; });
+  return llmLoading;
+}
+async function localCall(prompt, maxTokens){
+  const eng = await localEngine();
+  const r = await eng.chat.completions.create({messages: [{role: 'user', content: prompt}], max_tokens: maxTokens || 600, temperature: 0.3, ...(/qwen/i.test(llmId) ? {extra_body: {enable_thinking: false}} : {})});
+  return String(r.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
+function showLocalDownload(){
+  if ($('localBox')) return;
+  const div = document.createElement('div'); div.id = 'localBox'; div.className = 'panel'; div.style.marginTop = '18px';
+  div.innerHTML = `<b>Turn on on-device AI</b><p class="muted" style="margin:6px 0 10px">An AI model (${esc(LOCAL_MODELS[cfg.llmSize]?.name || '')}) runs on your phone to write your summary. Nothing leaves your phone. It's a one-time download of ${esc(LOCAL_MODELS[cfg.llmSize]?.size || '')}, so use Wi-Fi. Keep the app open while it downloads. After that it works offline.</p>
+    <div class="acts"><button class="pri" id="localGo">Download and summarise</button><button id="localNo">Not now</button></div><p class="muted" id="localProg"></p>`;
+  $('status').after(div);
+  $('localGo').onclick = async () => {
+    $('localGo').disabled = true;
+    try { await localEngine(); div.remove(); writeBrief(true); }
+    catch (e) { $('localProg').textContent = e.message; $('localGo').disabled = false; }
+  };
+  $('localNo').onclick = () => div.remove();
+}
 
 async function claudeCall(prompt, schema){
   const {default: Anthropic} = await import(SDK_URL);
@@ -226,7 +286,7 @@ function draftHtml(x, d){
   return `<div class="draft"><label class="muted" for="rep-${id}">Reply to ${esc(d.to)}</label>
     <textarea id="rep-${id}" data-rep="${id}" placeholder="Write your reply">${esc(d.text)}</textarea>
     <div class="acts">
-      ${mode === 'claude' || mode === 'pp' ? `<button data-aidraft="${id}">Write it with ${esc(AI_LABEL[mode])}</button>` : ''}
+      ${mode === 'claude' || mode === 'pp' || mode === 'local' ? `<button data-aidraft="${id}">Write it with ${esc(AI_LABEL[mode])}</button>` : ''}
       ${mode === 'ppcopy' ? `<button data-ppreply="${id}">Copy prompt for PocketPal</button>` : ''}
       <button class="pri" data-save="${id}" ${d.saved ? 'disabled' : ''}>${d.saved ? 'Saved to Gmail drafts' : 'Save to Gmail drafts'}</button>
       ${d.saved ? `<a class="btn" href="https://mail.google.com/mail/u/0/#drafts" target="_blank" rel="noopener">Open drafts</a>` : ''}
@@ -260,7 +320,8 @@ async function aiDraft(id, btn){
   btn.disabled = true; btn.textContent = 'Writing…';
   try {
     const p = replyPrompt(d.convo);
-    d.text = aiMode() === 'claude' ? (await claudeCall(p)).trim() : await ppCall(p, 800);
+    const m = aiMode();
+    d.text = m === 'claude' ? (await claudeCall(p)).trim() : m === 'local' ? await localCall(p, 500) : await ppCall(p, 800);
   } catch (e) { status('Could not write the reply: ' + (e?.message || 'error'), true); }
   renderMail();
 }
@@ -292,7 +353,7 @@ const sig = () => JSON.stringify([(S.threads || []).map(t => t.id), (S.events ||
 const isPerson = x => x.cat === 'primary' && !/no-?reply|notifications?@|mailer|news(letter)?@|info@|support@/i.test(x.addr);
 function briefData(small){
   const ev = e => ({title: e.title, start: e.all ? 'all day' : fmtT(e.s), end: e.all ? '' : fmtT(e.e), location: e.loc});
-  const n = small ? 15 : 30, cut = small ? 120 : 220;
+  const n = small ? 12 : 30, cut = small ? 100 : 220;
   const mails = (S.threads || []).slice(0, n).map((x, i) => ({id: small ? String(i + 1) : x.id, from: x.from, subject: x.subject, snippet: x.snippet.slice(0, cut), unread: x.unread, category: x.cat}));
   const w = S.wx ? `Weather in ${S.wx.place}: ${S.wx.condition}, high ${deg(S.wx.max)}, low ${deg(S.wx.min)}, ${S.wx.rain}% chance of rain.` : '';
   return {today: dayEvents(0).map(ev), tomorrow: dayEvents(1).map(ev), mails, w};
@@ -343,10 +404,11 @@ async function writeBrief(force){
   S.brief = simpleBrief(); renderBrief();
   if (mode === 'none') return;
   if (mode === 'ppcopy') { showPaste(); return; }
+  if (mode === 'local' && !llm && !(await localCached())) { showLocalDownload(); return; }
   briefBusy = true; $('regen').disabled = true; status(`${AI_LABEL[mode]} is writing your summary…`);
   try {
-    const small = mode === 'pp';
-    const raw = mode === 'claude' ? await claudeCall(briefPrompt(false), BRIEF_SCHEMA) : parseLooseJSON(await ppCall(briefPrompt(true), 1024));
+    const small = mode !== 'claude';
+    const raw = mode === 'claude' ? await claudeCall(briefPrompt(false), BRIEF_SCHEMA) : parseLooseJSON(mode === 'local' ? await localCall(briefPrompt(true), 700) : await ppCall(briefPrompt(true), 1024));
     S.brief = cleanBrief(raw, small);
     store.set(key, {b: S.brief, sig: sig(), mode, at: Date.now()});
     renderBrief(); status(`Summary by ${AI_LABEL[mode]}, ${fmtT(now())}.`);
@@ -491,15 +553,20 @@ $('setupForm').addEventListener('submit', e => {
   showApp(); signIn();
 });
 $('settingsBtn').addEventListener('click', () => {
-  $('sCid').value = cfg.cid; $('sKey').value = cfg.key; $('sAi').value = cfg.ai; $('sPpUrl').value = cfg.ppUrl; $('sPpKey').value = cfg.ppKey;
+  $('sCid').value = cfg.cid; $('sKey').value = cfg.key; $('sSize').value = cfg.llmSize; $('sAi').value = cfg.ai; $('sPpUrl').value = cfg.ppUrl; $('sPpKey').value = cfg.ppKey;
   $('settings').showModal();
 });
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'save') return;
   const cidChanged = $('sCid').value.trim() !== cfg.cid;
-  Object.assign(cfg, {cid: $('sCid').value.trim(), key: $('sKey').value.trim(), ai: $('sAi').value, ppUrl: $('sPpUrl').value.trim() || 'http://127.0.0.1:8080', ppKey: $('sPpKey').value.trim()});
-  store.set('cfg', cfg); $('ppBox')?.remove();
+  if ($('sSize').value !== cfg.llmSize) { llm = null; llmLoading = null; }
+  Object.assign(cfg, {llmSize: $('sSize').value, cid: $('sCid').value.trim(), key: $('sKey').value.trim(), ai: $('sAi').value, ppUrl: $('sPpUrl').value.trim() || 'http://127.0.0.1:8080', ppKey: $('sPpKey').value.trim()});
+  store.set('cfg', cfg); $('ppBox')?.remove(); $('localBox')?.remove();
   if (cidChanged) { tokenClient = null; token = null; store.del('gtoken'); store.del('signedIn'); showApp(); signIn(); } else writeBrief(true);
+});
+$('delModel').addEventListener('click', async () => {
+  try { webllm = webllm || await import(WEBLLM_URL); for (const m of Object.values(LOCAL_MODELS)) for (const id of [m.f16, m.f32]) if (await webllm.hasModelInCache(id)) await webllm.deleteModelAllInfoInCache(id); llm = null; llmLoading = null; $('delModel').textContent = 'AI model deleted'; }
+  catch { $('delModel').textContent = 'Could not delete'; }
 });
 $('signOut').addEventListener('click', () => {
   if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
@@ -517,6 +584,7 @@ function showApp(){
   if (ce && ct && new Date(ce.at).toDateString() === now().toDateString()) { S.events = ce.v; S.threads = ct.v; renderEvents(); renderMail(); renderFigs(); writeBrief(); }
 }
 renderTodos(); showApp();
+if (llmNotice) setTimeout(() => status(llmNotice, true), 500);
 if (cfg.cid) {
   startWeather();
   loadToken();

@@ -43,7 +43,7 @@
   </ol>
   <form id="setupForm">
     <div class="field"><label for="cidIn">Google OAuth client ID</label><input id="cidIn" autocomplete="off" placeholder="1234-abc.apps.googleusercontent.com" required></div>
-    <div class="field"><label for="keyIn">Claude API key (optional)</label><input id="keyIn" type="password" autocomplete="off" placeholder="sk-ant-..."><small>For the AI summary and reply drafts. Get one at console.anthropic.com. It is saved only on this device and costs a few cents per brief. Leave blank for a simple summary, or pick PocketPal later in Settings.</small></div>
+    <div class="field"><label for="keyIn">Claude API key (optional)</label><input id="keyIn" type="password" autocomplete="off" placeholder="sk-ant-..."><small>For the AI summary and reply drafts. Get one at console.anthropic.com. It is saved only on this device and costs a few cents per brief. Leave blank to use the free on-device AI instead.</small></div>
     <button class="pri">Save and sign in</button>
   </form>
   <p class="muted">Google will warn that the app "hasn't been verified". That is normal for your own test app: tap <b>Continue</b>.</p>
@@ -118,15 +118,22 @@
     <div class="field"><label for="sKey">Claude API key (optional)</label><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-..."><small>Used for the AI summary and reply drafts, sent only to api.anthropic.com.</small></div>
     <div class="field"><label for="sAi">AI summary</label>
       <select id="sAi" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px">
-        <option value="auto">Automatic (Claude if a key is set; on iPhone PocketPal copy and paste; else simple)</option>
+        <option value="auto">Automatic (Claude if a key is set, otherwise on-device AI)</option>
+        <option value="local">On-device AI (private, runs on your phone)</option>
         <option value="pp">PocketPal on this phone (local server, Android Chrome)</option>
         <option value="ppcopy">PocketPal by copy and paste (any phone, iPhone too)</option>
         <option value="claude">Claude (needs the key above)</option>
         <option value="none">No AI, simple summary</option>
       </select></div>
+    <div class="field"><label for="sSize">On-device AI size</label>
+      <select id="sSize" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px">
+        <option value="xl">Extra large: Qwen 3.5 4B (smartest, about 3 GB, iPhone 15 Pro or newer)</option>
+        <option value="large">Large: Llama 3.2 3B (about 1.8 GB, recommended)</option>
+        <option value="small">Small: Llama 3.2 1B (about 900 MB, fastest)</option>
+      </select><small>Bigger is smarter but needs more of the phone's memory. If one crashes, the app drops a size by itself.</small></div>
     <div class="field"><label for="sPpUrl">PocketPal server address</label><input id="sPpUrl" autocomplete="off" placeholder="http://127.0.0.1:8080"><small>Shown in PocketPal's local API server screen. Turn on "Allow web apps" there, and turn off Auto Offload/Load.</small></div>
     <div class="field"><label for="sPpKey">PocketPal API key (if you set one)</label><input id="sPpKey" type="password" autocomplete="off"></div>
-    <div class="row"><button class="pri" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button><button type="button" id="signOut">Sign out of Google</button></div>
+    <div class="row"><button class="pri" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button><button type="button" id="signOut">Sign out of Google</button><button type="button" id="delModel">Delete on-device AI model</button></div>
   </form>
 </dialog>
 
