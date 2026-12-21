@@ -84,7 +84,24 @@ async function localEngine(){
   })().catch(e => { llmLoading = null; store.del('llmTrying'); throw {message: 'On-device AI could not start: ' + (e?.message || e)}; });
   return llmLoading;
 }
+const GPU_LOST = /dispos|device.*lost|lost.*device|out of memory|OOM|allocat|GPUDevice|aborted/i;
+function resetLocal(){ try { llm?.unload?.(); } catch {} llm = null; llmLoading = null; llmId = ''; }
 async function localCall(prompt, maxTokens){
+  try { return await localGenerate(prompt, maxTokens); }
+  catch (e) {
+    if (!GPU_LOST.test(String(e?.message || e))) throw e;
+    // iOS took the GPU memory back: start the model again and retry once
+    resetLocal(); localProgress('Restarting on-device AI…');
+    try { return await localGenerate(prompt, maxTokens); }
+    catch (e2) {
+      if (!GPU_LOST.test(String(e2?.message || e2)) || !SMALLER[cfg.llmSize]) throw e2;
+      const was = LOCAL_MODELS[cfg.llmSize].name;
+      resetLocal(); cfg.llmSize = SMALLER[cfg.llmSize]; store.set('cfg', cfg);
+      throw {message: `${was} ran out of memory on this phone, so the app switched to ${LOCAL_MODELS[cfg.llmSize].name} (${LOCAL_MODELS[cfg.llmSize].size}). Tap "Rewrite summary" to download it.`, switched: true};
+    }
+  }
+}
+async function localGenerate(prompt, maxTokens){
   const eng = await localEngine();
   const r = await eng.chat.completions.create({messages: [{role: 'user', content: prompt}], max_tokens: maxTokens || 600, temperature: 0.3, ...(/qwen/i.test(llmId) ? {extra_body: {enable_thinking: false}} : {})});
   return String(r.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
@@ -412,7 +429,7 @@ async function writeBrief(force){
     S.brief = cleanBrief(raw, small);
     store.set(key, {b: S.brief, sig: sig(), mode, at: Date.now()});
     renderBrief(); status(`Summary by ${AI_LABEL[mode]}, ${fmtT(now())}.`);
-  } catch (e) { status(`${AI_LABEL[mode]} could not write the summary, so this is the simple version. ${e?.message || ''}`, true); }
+  } catch (e) { status(e?.switched ? e.message : `${AI_LABEL[mode]} could not write the summary, so this is the simple version. ${e?.message || ''}`, true); }
   finally { briefBusy = false; $('regen').disabled = false; }
 }
 /* PocketPal copy & paste */
