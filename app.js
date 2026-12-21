@@ -62,7 +62,12 @@ const AI_LABEL = {claude:'Claude', local:'On-device AI', pp:'PocketPal', ppcopy:
 let llm = null, llmLoading = null, webllm = null, llmId = '';
 async function localModelId(){
   const ad = await navigator.gpu?.requestAdapter?.().catch(() => null);
-  if (!ad) throw {message: "This browser can't run on-device AI (no WebGPU). It needs iOS 26 or later, or a recent Chrome."};
+  if (!ad) {
+    if (!('gpu' in navigator)) throw {message: "This browser can't run on-device AI (no WebGPU). It needs iOS 26 or later, or a recent Chrome."};
+    // WebGPU exists but iOS refused the GPU, usually right after the model ran out of memory
+    if (SMALLER[cfg.llmSize] && store.get('llmLost')) { cfg.llmSize = SMALLER[cfg.llmSize]; store.set('cfg', cfg); store.del('llmLost'); }
+    throw {message: `iOS has paused the phone's graphics chip for this app, usually after the AI ran out of memory. Swipe the app away fully and open it again (restart the phone if that doesn't help). Next try uses ${LOCAL_MODELS[cfg.llmSize].name}.`};
+  }
   const m = LOCAL_MODELS[cfg.llmSize] || LOCAL_MODELS.large;
   return ad.features.has('shader-f16') ? m.f16 : m.f32;
 }
@@ -90,6 +95,7 @@ async function localCall(prompt, maxTokens){
   try { return await localGenerate(prompt, maxTokens); }
   catch (e) {
     if (!GPU_LOST.test(String(e?.message || e))) throw e;
+    store.set('llmLost', true);
     // iOS took the GPU memory back: start the model again and retry once
     resetLocal(); localProgress('Restarting on-device AI…');
     try { return await localGenerate(prompt, maxTokens); }
