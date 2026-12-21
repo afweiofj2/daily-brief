@@ -60,13 +60,18 @@ const AI_LABEL = {claude:'Claude', local:'On-device AI', pp:'PocketPal', ppcopy:
 
 /* on-device AI (WebLLM, runs on the phone's GPU) */
 let llm = null, llmLoading = null, webllm = null, llmId = '';
+let gpuDiag = '';
 async function localModelId(){
-  const ad = await navigator.gpu?.requestAdapter?.().catch(() => null);
+  let ad = null, err = '';
+  try { ad = await navigator.gpu?.requestAdapter?.(); } catch (e) { err = String(e?.message || e); }
+  if (!ad && 'gpu' in navigator) { try { ad = await navigator.gpu.requestAdapter({powerPreference: 'low-power'}); } catch (e) { err = err || String(e?.message || e); } }
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  gpuDiag = `Details: WebGPU ${'gpu' in navigator ? 'present' : 'missing'}, adapter ${ad ? 'ok' : 'none'}${err ? ' (' + err + ')' : ''}, ${standalone ? 'home screen app' : 'browser tab'}, model ${cfg.llmSize}, app v6.`;
   if (!ad) {
-    if (!('gpu' in navigator)) throw {message: "This browser can't run on-device AI (no WebGPU). It needs iOS 26 or later, or a recent Chrome."};
+    if (!('gpu' in navigator)) throw {message: "WebGPU is switched off in this browser, so on-device AI can't run. On iPhone: Settings > Apps > Safari > Advanced > Feature Flags, turn on WebGPU, then reopen the app. " + gpuDiag};
     // WebGPU exists but iOS refused the GPU, usually right after the model ran out of memory
     if (SMALLER[cfg.llmSize] && store.get('llmLost')) { cfg.llmSize = SMALLER[cfg.llmSize]; store.set('cfg', cfg); store.del('llmLost'); }
-    throw {message: `iOS has paused the phone's graphics chip for this app, usually after the AI ran out of memory. Swipe the app away fully and open it again (restart the phone if that doesn't help). Next try uses ${LOCAL_MODELS[cfg.llmSize].name}.`};
+    throw {message: `iOS has paused the phone's graphics chip for this app, usually after the AI ran out of memory. Swipe the app away fully and open it again (restart the phone if that doesn't help). Next try uses ${LOCAL_MODELS[cfg.llmSize].name}. ` + gpuDiag};
   }
   const m = LOCAL_MODELS[cfg.llmSize] || LOCAL_MODELS.large;
   return ad.features.has('shader-f16') ? m.f16 : m.f32;
@@ -86,7 +91,7 @@ async function localEngine(){
       localProgress(/fetch|download/i.test(r.text || '') ? `Downloading on-device AI… ${pct}%` : `Starting on-device AI… ${pct}%`);
     }});
     store.del('llmTrying'); llm = eng; llmId = id; return eng;
-  })().catch(e => { llmLoading = null; store.del('llmTrying'); throw {message: 'On-device AI could not start: ' + (e?.message || e)}; });
+  })().catch(e => { llmLoading = null; store.del('llmTrying'); throw {message: 'On-device AI could not start: ' + (e?.message || e) + (gpuDiag && !String(e?.message || '').includes('Details:') ? ' ' + gpuDiag : '')}; });
   return llmLoading;
 }
 const GPU_LOST = /dispos|device.*lost|lost.*device|out of memory|OOM|allocat|GPUDevice|aborted/i;
