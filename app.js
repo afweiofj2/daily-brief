@@ -66,7 +66,7 @@ async function localModelId(){
   try { ad = await navigator.gpu?.requestAdapter?.(); } catch (e) { err = String(e?.message || e); }
   if (!ad && 'gpu' in navigator) { try { ad = await navigator.gpu.requestAdapter({powerPreference: 'low-power'}); } catch (e) { err = err || String(e?.message || e); } }
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  gpuDiag = `Details: WebGPU ${'gpu' in navigator ? 'present' : 'missing'}, adapter ${ad ? 'ok' : 'none'}${err ? ' (' + err + ')' : ''}, ${standalone ? 'home screen app' : 'browser tab'}, model ${cfg.llmSize}, app v6.`;
+  gpuDiag = `Details: WebGPU ${'gpu' in navigator ? 'present' : 'missing'}, adapter ${ad ? 'ok' : 'none'}${err ? ' (' + err + ')' : ''}, ${standalone ? 'home screen app' : 'browser tab'}, model ${cfg.llmSize}, app v7.`;
   if (!ad) {
     if (!('gpu' in navigator)) throw {message: "WebGPU is switched off in this browser, so on-device AI can't run. On iPhone: Settings > Apps > Safari > Advanced > Feature Flags, turn on WebGPU, then reopen the app. " + gpuDiag};
     // WebGPU exists but iOS refused the GPU, usually right after the model ran out of memory
@@ -86,10 +86,26 @@ async function localEngine(){
     webllm = webllm || await import(WEBLLM_URL);
     const id = await localModelId();
     store.set('llmTrying', {size: cfg.llmSize, at: Date.now()});
-    const eng = await webllm.CreateMLCEngine(id, {initProgressCallback: r => {
-      const pct = Math.round((r.progress || 0) * 100);
-      localProgress(/fetch|download/i.test(r.text || '') ? `Downloading on-device AI… ${pct}%` : `Starting on-device AI… ${pct}%`);
-    }});
+    // keep the screen on so iOS doesn't lock and cut the download off
+    let wake = null; try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+    const NET = /load failed|failed to fetch|network|fetch|timed? ?out|connection|offline|aborted the request/i;
+    let eng = null, tries = 0;
+    try {
+      while (!eng) {
+        try {
+          eng = await webllm.CreateMLCEngine(id, {initProgressCallback: r => {
+            const pct = Math.round((r.progress || 0) * 100);
+            localProgress((/fetch|download|cache/i.test(r.text || '') ? `Downloading on-device AI… ${pct}%` : `Starting on-device AI… ${pct}%`) + (tries ? ` (resumed ${tries}×)` : '') + ' Keep this app open.');
+          }});
+        } catch (e) {
+          // pieces already downloaded stay saved, so a retry carries on where it stopped
+          if (!NET.test(String(e?.message || e)) || ++tries > 8) throw {message: String(e?.message || e) + (tries > 8 ? ' (the connection kept dropping; try again on a stronger Wi-Fi)' : '')};
+          const wait = Math.min(30, 3 * tries);
+          for (let t = wait; t > 0; t--) { localProgress(`Connection dropped. Resuming in ${t}s… (try ${tries} of 8)`); await new Promise(r => setTimeout(r, 1000)); }
+          if (!navigator.onLine) { localProgress('Waiting for internet…'); await new Promise(r => addEventListener('online', r, {once: true})); }
+        }
+      }
+    } finally { try { await wake?.release(); } catch {} }
     store.del('llmTrying'); llm = eng; llmId = id; return eng;
   })().catch(e => { llmLoading = null; store.del('llmTrying'); throw {message: 'On-device AI could not start: ' + (e?.message || e) + (gpuDiag && !String(e?.message || '').includes('Details:') ? ' ' + gpuDiag : '')}; });
   return llmLoading;
